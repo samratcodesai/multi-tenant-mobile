@@ -24,6 +24,9 @@ const pageSchema = z.object({
   nextCursor: sequenceSchema.nullable(),
   replyCounts: z.record(z.string(), z.number().int().nonnegative()).optional(),
 })
+const threadPageSchema = pageSchema.extend({
+  root: messageSchema,
+})
 
 export interface Message extends MutableMessage {
   userId: string
@@ -35,10 +38,14 @@ export interface Message extends MutableMessage {
 
 interface MessagesState {
   byChannel: Record<string, Message[]>
+  byThread: Record<string, Message[]>
   pages: Record<string, HistoryPage>
+  threadPages: Record<string, HistoryPage>
   replyCounts: Record<string, number>
   fetchLatest: (channelId: string) => Promise<void>
   fetchOlder: (channelId: string) => Promise<void>
+  fetchThreadLatest: (channelId: string, rootId: string) => Promise<void>
+  fetchThreadOlder: (channelId: string, rootId: string) => Promise<void>
   addMessage: (message: Message & { tempId?: string }) => void
   receive: (value: unknown) => void
   update: (value: unknown) => void
@@ -83,14 +90,60 @@ export const useMessagesStore = create<MessagesState>((set, get) => {
     }
   }
 
+  async function loadThread(channelId: string, rootId: string, before?: string) {
+    const token = useAuthStore.getState().token
+    const page = get().threadPages[rootId] ?? emptyPage
+    if (!token || page.loading || (before && page.nextCursor !== before)) return
+    const current = generation
+    set((state) => ({ threadPages: { ...state.threadPages, [rootId]: { ...page, loading: true, error: null } } }))
+    try {
+      const data = threadPageSchema.parse(
+        await request('/channels/' + channelId + '/messages/page' + query({ thread: rootId, before }), token),
+      )
+      if (current !== generation) return
+      set((state) => ({
+        byThread: {
+          ...state.byThread,
+          [rootId]: mergeRows(state.byThread[rootId] ?? [], [data.root, ...data.items]),
+        },
+        replyCounts: { ...state.replyCounts, ...data.replyCounts },
+        threadPages: {
+          ...state.threadPages,
+          [rootId]: {
+            nextCursor: before || !page.loaded ? data.nextCursor : state.threadPages[rootId]?.nextCursor ?? data.nextCursor,
+            loading: false,
+            loaded: true,
+            error: null,
+          },
+        },
+      }))
+    } catch (error) {
+      if (current === generation) {
+        set((state) => ({
+          threadPages: {
+            ...state.threadPages,
+            [rootId]: { ...page, loading: false, error: failure(error, 'Thread messages could not be loaded. Please retry.') },
+          },
+        }))
+      }
+    }
+  }
+
   return {
     byChannel: {},
+    byThread: {},
     pages: {},
+    threadPages: {},
     replyCounts: {},
     fetchLatest: (channelId) => load(channelId),
     fetchOlder: (channelId) => {
       const cursor = get().pages[channelId]?.nextCursor
       return cursor ? load(channelId, cursor) : Promise.resolve()
+    },
+    fetchThreadLatest: (channelId, rootId) => loadThread(channelId, rootId),
+    fetchThreadOlder: (channelId, rootId) => {
+      const cursor = get().threadPages[rootId]?.nextCursor
+      return cursor ? loadThread(channelId, rootId, cursor) : Promise.resolve()
     },
 
     addMessage: (message) =>
@@ -100,6 +153,11 @@ export const useMessagesStore = create<MessagesState>((set, get) => {
         const rootId = message.parentMessageId
         return {
           byChannel: { ...state.byChannel, [message.channelId]: mergeRows(existing, [message]) },
+          byThread: rootId && state.byThread[rootId]
+            ? { ...state.byThread, [rootId]: mergeRows(state.byThread[rootId], [message]) }
+            : !rootId && state.byThread[message.id]
+              ? { ...state.byThread, [message.id]: mergeRows(state.byThread[message.id], [message]) }
+              : state.byThread,
           replyCounts: fresh && rootId ? { ...state.replyCounts, [rootId]: (state.replyCounts[rootId] ?? 0) + 1 } : state.replyCounts,
         }
       }),
@@ -120,12 +178,21 @@ export const useMessagesStore = create<MessagesState>((set, get) => {
             row.id === message.id ? preferRevision(row, message) : row,
           ),
         },
+        byThread: Object.fromEntries(
+          Object.entries(state.byThread).map(([rootId, rows]) => [
+            rootId,
+            rows.map((row) => row.id === message.id ? preferRevision(row, message) : row),
+          ]),
+        ),
       }))
     },
 
     removeTemp: (channelId, tempId) =>
       set((state) => ({
         byChannel: { ...state.byChannel, [channelId]: (state.byChannel[channelId] ?? []).filter((row) => row.id !== tempId) },
+        byThread: Object.fromEntries(
+          Object.entries(state.byThread).map(([rootId, rows]) => [rootId, rows.filter((row) => row.id !== tempId)]),
+        ),
       })),
 
     changeMessage: async (message, content) => {
@@ -156,10 +223,11 @@ export function invalidateChannel(channelId?: string) {
     pages: channelId
       ? { ...state.pages, [channelId]: { ...(state.pages[channelId] ?? emptyPage), loaded: false } }
       : Object.fromEntries(Object.entries(state.pages).map(([id, page]) => [id, { ...page, loaded: false }])),
+    threadPages: Object.fromEntries(Object.entries(state.threadPages).map(([id, page]) => [id, { ...page, loaded: false }])),
   }))
 }
 
 onSessionReset(() => {
   ++generation
-  useMessagesStore.setState({ byChannel: {}, pages: {}, replyCounts: {} })
+  useMessagesStore.setState({ byChannel: {}, byThread: {}, pages: {}, threadPages: {}, replyCounts: {} })
 })

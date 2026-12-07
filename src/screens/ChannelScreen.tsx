@@ -62,7 +62,12 @@ export function ChannelScreen({ route, navigation }: NativeStackScreenProps<Root
       composer={
         <Composer
           placeholder={'Message #' + (channel?.name ?? 'channel')}
-          onSend={(content) => sendChannelMessage(channelId, content)}
+          attachmentKind="channel"
+          conversationId={channelId}
+          mentionUsers={users}
+          onSend={(content, attachments, mentionedUserIds) =>
+            sendChannelMessage(channelId, content, { attachments, mentionedUserIds })
+          }
           onTyping={(active) => emitTyping(active, { channelId })}
         />
       }
@@ -76,6 +81,21 @@ export function ChannelScreen({ route, navigation }: NativeStackScreenProps<Root
         onLoadOlder={() => void useMessagesStore.getState().fetchOlder(channelId)}
         onRetry={() => void useMessagesStore.getState().fetchLatest(channelId)}
         onNewestVisible={newestVisible}
+        actions={{
+          onEdit: (row, content) => {
+            const message = useMessagesStore.getState().byChannel[channelId]?.find((item) => item.id === row.id)
+            return message ? useMessagesStore.getState().changeMessage(message, content) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onDelete: (row) => {
+            const message = useMessagesStore.getState().byChannel[channelId]?.find((item) => item.id === row.id)
+            return message ? useMessagesStore.getState().changeMessage(message) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onReact: (row, emoji, active) => {
+            const message = useMessagesStore.getState().byChannel[channelId]?.find((item) => item.id === row.id)
+            return message ? useMessagesStore.getState().react(message, emoji, active) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onThread: (rootMessageId) => navigation.navigate('Thread', { channelId, rootMessageId }),
+        }}
         empty={'This is the start of #' + (channel?.name ?? 'this channel') + '.'}
       />
     </ConversationShell>

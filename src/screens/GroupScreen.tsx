@@ -6,6 +6,7 @@ import { MessageList } from '../components/MessageList'
 import type { ChatRow } from '../components/MessageList'
 import { emptyPage } from '../lib/history'
 import { uuid } from '../lib/http'
+import type { Attachment } from '../lib/schemas'
 import type { RootStackParamList } from '../navigation/types'
 import { useAuthStore } from '../stores/authStore'
 import { useDMsStore } from '../stores/dmsStore'
@@ -53,15 +54,23 @@ export function GroupScreen({ route, navigation }: NativeStackScreenProps<RootSt
     [rows, groupId, group?.unreadCount],
   )
 
-  async function send(content: string) {
-    const result = await useGroupsStore.getState().send(groupId, content, clientId.current)
+  async function send(content: string, attachments: Attachment[]) {
+    const result = await useGroupsStore.getState().send(
+      groupId,
+      content,
+      clientId.current,
+      attachments.map((file) => file.id),
+    )
     if (result.ok) clientId.current = uuid()
     return result
   }
 
   if (!me) return null
   return (
-    <ConversationShell typing={null} composer={<Composer placeholder={'Message ' + (group?.name ?? 'group')} onSend={send} />}>
+    <ConversationShell
+      typing={null}
+      composer={<Composer placeholder={'Message ' + (group?.name ?? 'group')} attachmentKind="group" conversationId={groupId} onSend={send} />}
+    >
       <MessageList
         rows={rows}
         ownId={me.id}
@@ -71,6 +80,26 @@ export function GroupScreen({ route, navigation }: NativeStackScreenProps<RootSt
         onLoadOlder={() => void useGroupsStore.getState().fetchOlder(groupId)}
         onRetry={() => void useGroupsStore.getState().fetchLatest(groupId)}
         onNewestVisible={newestVisible}
+        actions={{
+          onEdit: async (row, content) => {
+            const message = useGroupsStore.getState().byGroup[groupId]?.find((item) => item.id === row.id)
+            if (!message) throw new Error('Message is no longer available.')
+            const result = await useGroupsStore.getState().mutate(message, content)
+            if (!result.ok) throw new Error(result.message)
+          },
+          onDelete: async (row) => {
+            const message = useGroupsStore.getState().byGroup[groupId]?.find((item) => item.id === row.id)
+            if (!message) throw new Error('Message is no longer available.')
+            const result = await useGroupsStore.getState().mutate(message)
+            if (!result.ok) throw new Error(result.message)
+          },
+          onReact: async (row, emoji, active) => {
+            const message = useGroupsStore.getState().byGroup[groupId]?.find((item) => item.id === row.id)
+            if (!message) throw new Error('Message is no longer available.')
+            const result = await useGroupsStore.getState().react(message, emoji, active)
+            if (!result.ok) throw new Error(result.message)
+          },
+        }}
         empty="No messages in this group yet."
       />
     </ConversationShell>

@@ -5,6 +5,7 @@ import { getSocket } from './socket'
 import { useAuthStore } from '../stores/authStore'
 import { messageSchema, useMessagesStore } from '../stores/messagesStore'
 import { dmMessageSchema, useDMsStore } from '../stores/dmsStore'
+import type { Attachment } from './schemas'
 
 const ackSchema = z.union([
   z.object({ ok: z.literal(true), message: z.unknown() }),
@@ -30,16 +31,36 @@ function emitWithAck(event: string, payload: object) {
     )
 }
 
-export async function sendChannelMessage(channelId: string, content: string): Promise<Result> {
+export async function sendChannelMessage(
+  channelId: string,
+  content: string,
+  options: { attachments?: Attachment[]; mentionedUserIds?: string[]; parentMessageId?: string } = {},
+): Promise<Result> {
   const user = useAuthStore.getState().user
   if (!user) return { ok: false, message: 'Sign in again.' }
   const tempId = uuid()
   const store = useMessagesStore.getState()
   // Shown straight away without a sequence; the server echo replaces it by tempId.
-  store.addMessage({ id: tempId, userId: user.id, userName: user.name, content, channelId, createdAt: new Date().toISOString() })
+  store.addMessage({
+    id: tempId,
+    userId: user.id,
+    userName: user.name,
+    content,
+    channelId,
+    createdAt: new Date().toISOString(),
+    attachments: options.attachments,
+    parentMessageId: options.parentMessageId,
+  })
   try {
     const saved = messageSchema.parse(
-      await emitWithAck('message:send', { channelId, content, tempId, mentionedUserIds: [], attachmentIds: [] }),
+      await emitWithAck('message:send', {
+        channelId,
+        content,
+        tempId,
+        mentionedUserIds: options.mentionedUserIds ?? [],
+        parentMessageId: options.parentMessageId,
+        attachmentIds: (options.attachments ?? []).map((file) => file.id),
+      }),
     )
     store.addMessage({ ...saved, tempId })
     return { ok: true }
@@ -49,14 +70,33 @@ export async function sendChannelMessage(channelId: string, content: string): Pr
   }
 }
 
-export async function sendDirectMessage(receiverId: string, content: string): Promise<Result> {
+export async function sendDirectMessage(
+  receiverId: string,
+  content: string,
+  options: { attachments?: Attachment[]; replyToId?: string; replyTo?: { senderName: string; content: string; deleted?: boolean } } = {},
+): Promise<Result> {
   const user = useAuthStore.getState().user
   if (!user) return { ok: false, message: 'Sign in again.' }
   const tempId = uuid()
   const store = useDMsStore.getState()
-  store.addMessage({ id: tempId, senderId: user.id, senderName: user.name, receiverId, content, createdAt: new Date().toISOString() })
+  store.addMessage({
+    id: tempId,
+    senderId: user.id,
+    senderName: user.name,
+    receiverId,
+    content,
+    createdAt: new Date().toISOString(),
+    attachments: options.attachments,
+    replyTo: options.replyToId && options.replyTo ? { id: options.replyToId, ...options.replyTo } : undefined,
+  })
   try {
-    const saved = dmMessageSchema.parse(await emitWithAck('dm:send', { receiverId, content, tempId, attachmentIds: [] }))
+    const saved = dmMessageSchema.parse(await emitWithAck('dm:send', {
+      receiverId,
+      content,
+      tempId,
+      replyToMessageId: options.replyToId,
+      attachmentIds: (options.attachments ?? []).map((file) => file.id),
+    }))
     store.addMessage({ ...saved, tempId })
     return { ok: true }
   } catch (error) {

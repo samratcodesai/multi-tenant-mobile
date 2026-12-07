@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { useRoute } from '@react-navigation/native'
 import type { RouteProp } from '@react-navigation/native'
@@ -14,6 +14,7 @@ import { emitTyping, sendDirectMessage } from '../lib/send'
 import type { RootStackParamList } from '../navigation/types'
 import { useAuthStore } from '../stores/authStore'
 import { useDMsStore } from '../stores/dmsStore'
+import type { DMMessage } from '../stores/dmsStore'
 import { typingLabel, useTypingStore } from '../stores/typingStore'
 import { useUnreadStore } from '../stores/unreadStore'
 import { usePalette } from '../theme'
@@ -62,6 +63,7 @@ export function DirectMessageScreen({ route }: NativeStackScreenProps<RootStackP
   const typing = useTypingStore((state) => state.byConversation['dm:' + userId])
   const self = userId === me?.id
   const name = partner?.name ?? 'Direct message'
+  const [replyTo, setReplyTo] = useState<DMMessage | null>(null)
 
   useEffect(() => {
     if (!page.loaded) void useDMsStore.getState().fetchLatest(userId)
@@ -94,7 +96,16 @@ export function DirectMessageScreen({ route }: NativeStackScreenProps<RootStackP
       composer={
         <Composer
           placeholder={self ? 'Jot something down' : 'Message ' + name}
-          onSend={(content) => sendDirectMessage(userId, content)}
+          attachmentKind="dm"
+          conversationId={userId}
+          replyTo={replyTo}
+          onClearReply={() => setReplyTo(null)}
+          onSend={(content, attachments, _mentionedUserIds, replyToId) => {
+            const quoted = replyTo && replyToId
+              ? { senderName: replyTo.senderName, content: replyTo.content, ...(replyTo.deletedAt ? { deleted: true } : {}) }
+              : undefined
+            return sendDirectMessage(userId, content, { attachments, replyToId, replyTo: quoted })
+          }}
           onTyping={self ? undefined : (active) => emitTyping(active, { receiverId: userId })}
         />
       }
@@ -108,6 +119,28 @@ export function DirectMessageScreen({ route }: NativeStackScreenProps<RootStackP
         onLoadOlder={() => void useDMsStore.getState().fetchOlder(userId)}
         onRetry={() => void useDMsStore.getState().fetchLatest(userId)}
         onNewestVisible={newestVisible}
+        actions={{
+          onEdit: (row, content) => {
+            const message = useDMsStore.getState().byUser[userId]?.find((item) => item.id === row.id)
+            return message ? useDMsStore.getState().changeMessage(message, content) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onDelete: (row) => {
+            const message = useDMsStore.getState().byUser[userId]?.find((item) => item.id === row.id)
+            return message ? useDMsStore.getState().changeMessage(message) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onHide: (row) => {
+            const message = useDMsStore.getState().byUser[userId]?.find((item) => item.id === row.id)
+            return message ? useDMsStore.getState().hideMessage(message) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onReact: (row, emoji, active) => {
+            const message = useDMsStore.getState().byUser[userId]?.find((item) => item.id === row.id)
+            return message ? useDMsStore.getState().react(message, emoji, active) : Promise.reject(new Error('Message is no longer available.'))
+          },
+          onReply: (row) => {
+            const message = useDMsStore.getState().byUser[userId]?.find((item) => item.id === row.id)
+            if (message) setReplyTo(message)
+          },
+        }}
         empty={self ? 'Your private space for notes, links and drafts.' : 'Say hello to ' + name + '.'}
       />
     </ConversationShell>

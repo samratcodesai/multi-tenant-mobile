@@ -30,10 +30,14 @@ export async function request(
     body?: unknown
     form?: FormData
     timeoutMs?: number
+    signal?: AbortSignal
   } = {},
 ): Promise<unknown> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15000)
+  const abort = () => controller.abort()
+  if (init.signal?.aborted) controller.abort()
+  else init.signal?.addEventListener('abort', abort, { once: true })
   try {
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = 'Bearer ' + token
@@ -54,6 +58,7 @@ export async function request(
     throw new Error('Could not reach the server. Please retry.')
   } finally {
     clearTimeout(timer)
+    init.signal?.removeEventListener('abort', abort)
   }
 }
 

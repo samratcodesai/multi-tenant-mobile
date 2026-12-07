@@ -11,6 +11,7 @@ import { DMHeaderTitle, DirectMessageScreen } from '../screens/DirectMessageScre
 import { GroupScreen } from '../screens/GroupScreen'
 import { LoginScreen } from '../screens/LoginScreen'
 import { SettingsScreen } from '../screens/SettingsScreen'
+import { ThreadScreen } from '../screens/ThreadScreen'
 import { useAuthStore } from '../stores/authStore'
 import { useChannelsStore } from '../stores/channelsStore'
 import { useDMsStore } from '../stores/dmsStore'
@@ -81,6 +82,7 @@ function SignedIn() {
     >
       <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
       <Stack.Screen name="Channel" component={ChannelScreen} />
+      <Stack.Screen name="Thread" component={ThreadScreen} />
       <Stack.Screen name="DirectMessage" component={DirectMessageScreen} options={{ headerTitle: dmHeaderTitle }} />
       <Stack.Screen name="Group" component={GroupScreen} />
     </Stack.Navigator>
