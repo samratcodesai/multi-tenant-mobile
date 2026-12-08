@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { Composer } from '../components/Composer'
+import { conversationHeaderRight } from '../components/ConversationMuteButton'
 import { ConversationShell } from '../components/ConversationShell'
 import { MessageList } from '../components/MessageList'
 import type { ChatRow } from '../components/MessageList'
@@ -25,8 +26,11 @@ export function ChannelScreen({ route, navigation }: NativeStackScreenProps<Root
   const typing = useTypingStore((state) => state.byConversation[channelId])
 
   useLayoutEffect(() => {
-    navigation.setOptions({ title: channel ? '# ' + channel.name : 'Channel' })
-  }, [navigation, channel])
+    navigation.setOptions({
+      title: channel ? '# ' + channel.name : 'Channel',
+      headerRight: conversationHeaderRight,
+    })
+  }, [navigation, channel, channelId])
 
   useEffect(() => {
     if (!page.loaded) void useMessagesStore.getState().fetchLatest(channelId)

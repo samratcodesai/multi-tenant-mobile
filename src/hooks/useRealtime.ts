@@ -11,6 +11,8 @@ import { useGroupsStore } from '../stores/groupsStore'
 import { useOrgStore } from '../stores/orgStore'
 import { useTypingStore } from '../stores/typingStore'
 import { useUnreadStore } from '../stores/unreadStore'
+import { useStatusStore } from '../stores/statusStore'
+import { useActivityStore } from '../stores/activityStore'
 
 const HEARTBEAT_MS = 60_000
 const typingSchema = z.object({ userId: z.string(), name: z.string().optional(), channelId: z.string().nullable() })
@@ -25,6 +27,7 @@ function loadEverything() {
   void useDMsStore.getState().fetchUsers()
   void useGroupsStore.getState().load()
   void useUnreadStore.getState().refresh()
+  void useActivityStore.getState().sync()
 }
 
 /** Registers every global socket listener once per signed-in token, mirroring the web AppLayout. */
@@ -36,6 +39,13 @@ export function useRealtime() {
     const socket = getSocket(token)
     const auth = useAuthStore.getState
     loadEverything()
+    let activityTimer: ReturnType<typeof setTimeout> | undefined
+    const onActivity = () => {
+      clearTimeout(activityTimer)
+      activityTimer = setTimeout(() => {
+        if (auth().token === token) useActivityStore.getState().sync()
+      }, 75)
+    }
 
     let firstConnect = true
     const onConnect = () => {
@@ -65,6 +75,8 @@ export function useRealtime() {
 
     const handlers: Record<string, Handler> = {
       connect: onConnect,
+      disconnect: () => useStatusStore.setState({ own: null }),
+      'presence:self': useStatusStore.getState().receive,
       'message:new': (value: unknown) => {
         useMessagesStore.getState().receive(value)
         const typing = z.object({ userId: z.string(), channelId: z.string() }).safeParse(value)
@@ -85,6 +97,7 @@ export function useRealtime() {
       'unread:changed': () => {
         void useUnreadStore.getState().refresh()
       },
+      'activity:changed': onActivity,
       'presence:bulk': (value: unknown) => useDMsStore.getState().setPresence(parsePresenceEntries(value, 'available')),
       'presence:online': onPresence('available'),
       'presence:status': onPresence('available'),
@@ -126,11 +139,13 @@ export function useRealtime() {
       socket.emit('presence:active')
       if (!socket.connected) socket.connect()
       void useUnreadStore.getState().refresh()
+      void useActivityStore.getState().sync()
     })
 
     return () => {
       Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler))
       clearInterval(heartbeat)
+      clearTimeout(activityTimer)
       appState.remove()
     }
   }, [token])

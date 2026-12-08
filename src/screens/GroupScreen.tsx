@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
+import { ActionButton, Note } from '../components/FormControls'
 import { Composer } from '../components/Composer'
 import { ConversationShell } from '../components/ConversationShell'
 import { MessageList } from '../components/MessageList'
@@ -17,6 +18,7 @@ export function GroupScreen({ route, navigation }: NativeStackScreenProps<RootSt
   const me = useAuthStore((state) => state.user)
   const group = useGroupsStore((state) => state.groups.find((item) => item.id === groupId))
   const detail = useGroupsStore((state) => state.details[groupId])
+  const boundary = group?.sinceSequence
   const messages = useGroupsStore((state) => state.byGroup[groupId])
   const page = useGroupsStore((state) => state.pages[groupId]) ?? emptyPage
   const users = useDMsStore((state) => state.users)
@@ -29,11 +31,11 @@ export function GroupScreen({ route, navigation }: NativeStackScreenProps<RootSt
   }, [navigation, group?.name, detail])
 
   useEffect(() => {
-    void useGroupsStore.getState().detail(groupId)
-  }, [groupId])
+    if (boundary !== undefined) void useGroupsStore.getState().detail(groupId)
+  }, [groupId, boundary])
   useEffect(() => {
-    if (!page.loaded) void useGroupsStore.getState().fetchLatest(groupId)
-  }, [groupId, page.loaded])
+    if (group && !page.loaded) void useGroupsStore.getState().fetchLatest(groupId)
+  }, [groupId, group, page.loaded])
 
   const avatars = useMemo(() => Object.fromEntries(users.map((user) => [user.id, user.avatarUrl])), [users])
   const rows = useMemo<ChatRow[]>(
@@ -66,11 +68,13 @@ export function GroupScreen({ route, navigation }: NativeStackScreenProps<RootSt
   }
 
   if (!me) return null
+  if (!group) return <Note text="This group is no longer available to you." />
   return (
     <ConversationShell
       typing={null}
       composer={<Composer placeholder={'Message ' + (group?.name ?? 'group')} attachmentKind="group" conversationId={groupId} onSend={send} />}
     >
+      <ActionButton label="Manage group members" onPress={() => navigation.navigate('GroupMembers', { groupId })} />
       <MessageList
         rows={rows}
         ownId={me.id}

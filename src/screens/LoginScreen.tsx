@@ -1,10 +1,14 @@
 import React, { useState } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import type { RootStackParamList } from '../navigation/types'
 import { useAuthStore } from '../stores/authStore'
 import { usePalette } from '../theme'
 
-export function LoginScreen() {
+type Props = NativeStackScreenProps<RootStackParamList, 'Login'>
+
+export function LoginScreen({ navigation }: Props) {
   const palette = usePalette()
   const login = useAuthStore((state) => state.login)
   const [email, setEmail] = useState('')
@@ -87,6 +91,9 @@ export function LoginScreen() {
           <Text style={[styles.hint, { color: palette.textSecondary }]}>
             New here? Ask your workspace admin for an invitation, then set your password from the invite link.
           </Text>
+          <Pressable accessibilityRole="button" onPress={() => navigation.navigate('PasswordSetup')}>
+            <Text style={[styles.link, { color: palette.accent }]}>Have an invitation? Set up your password</Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -106,4 +113,5 @@ const styles = StyleSheet.create({
   button: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 24 },
   buttonText: { fontSize: 16, fontWeight: '700' },
   hint: { marginTop: 20, fontSize: 13, textAlign: 'center' },
+  link: { marginTop: 18, fontSize: 14, fontWeight: '700', textAlign: 'center' },
 })

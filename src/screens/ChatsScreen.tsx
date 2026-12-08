@@ -27,6 +27,7 @@ export function ChatsScreen() {
   const { channels, loading: channelsLoading, error: channelsError } = useChannelsStore()
   const { users, statuses, presenceReady, usersError } = useDMsStore()
   const groups = useGroupsStore((state) => state.groups)
+  const groupsError = useGroupsStore((state) => state.error)
   const unread = useUnreadStore()
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)
@@ -62,7 +63,7 @@ export function ChatsScreen() {
     return [
       { title: 'Channels', key: 'channels', data: channelItems.filter(match), action: true },
       { title: 'Direct messages', key: 'dms', data: dmItems.filter(match), action: false },
-      { title: 'Groups', key: 'groups', data: groupItems.filter(match), action: false },
+      { title: 'Groups', key: 'groups', data: groupItems.filter(match), action: true },
     ].filter((section) => section.data.length || !term)
   }, [channels, users, statuses, presenceReady, groups, unread.channels, unread.dms, me?.id, filter])
 
@@ -84,7 +85,7 @@ export function ChatsScreen() {
     else navigation.navigate('Group', { groupId: item.id })
   }
 
-  const errors = [channelsError, usersError, unread.error].filter(Boolean)
+  const errors = [channelsError, usersError, groupsError, unread.error].filter(Boolean)
   return (
     <SafeAreaView edges={['top']} style={[styles.flex, { backgroundColor: palette.background }]}>
       <View style={[styles.header, { backgroundColor: palette.navigation }]}>
@@ -108,6 +109,11 @@ export function ChatsScreen() {
         clearButtonMode="while-editing"
         style={[styles.search, { color: palette.foreground, backgroundColor: palette.surface, borderColor: palette.border }]}
       />
+      <Pressable accessibilityRole="button" accessibilityLabel="Search message history"
+        onPress={() => navigation.navigate('MessageSearch')}
+        style={[styles.messageSearch, { backgroundColor: palette.accentSubtle }]}>
+        <Text style={[styles.searchActionText, { color: palette.accent }]}>Search message history</Text>
+      </Pressable>
       {errors.length > 0 && (
         <Text style={[styles.banner, { color: palette.danger, backgroundColor: palette.dangerSubtle }]}>{errors.join(' ')}</Text>
       )}
@@ -123,7 +129,8 @@ export function ChatsScreen() {
             <View style={styles.sectionHeader}>
               <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>{section.title.toUpperCase()}</Text>
               {section.action && (
-                <Pressable accessibilityRole="button" accessibilityLabel="Create channel" hitSlop={12} onPress={() => setCreating(true)}>
+                <Pressable accessibilityRole="button" accessibilityLabel={section.key === 'groups' ? 'Create group' : 'Create channel'} hitSlop={12}
+                  onPress={() => section.key === 'groups' ? navigation.navigate('GroupMembers', {}) : setCreating(true)}>
                   <Text style={{ color: palette.accent, fontSize: 22, fontWeight: '600' }}>+</Text>
                 </Pressable>
               )}
@@ -251,6 +258,8 @@ const styles = StyleSheet.create({
     height: 42,
     fontSize: 15,
   },
+  messageSearch: { marginHorizontal: 12, marginTop: 8, minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  searchActionText: { fontWeight: '700' },
   banner: { marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 8, fontSize: 13 },
   loading: { marginTop: 40 },
   sectionHeader: {

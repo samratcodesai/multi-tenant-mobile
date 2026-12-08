@@ -1,22 +1,29 @@
 import React from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { useNavigation } from '@react-navigation/native'
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
+import type { RootStackParamList } from '../navigation/types'
 import { Avatar } from '../components/Avatar'
+import { ActionButton } from '../components/FormControls'
 import { API_URL } from '../config'
 import { presenceLabels } from '../lib/presence'
 import { useAuthStore } from '../stores/authStore'
 import { useDMsStore } from '../stores/dmsStore'
 import { useOrgStore } from '../stores/orgStore'
+import { useStatusStore } from '../stores/statusStore'
 import { usePalette } from '../theme'
 
 const roleLabels: Record<string, string> = { owner: 'Owner', admin: 'Admin', member: 'Member', super_admin: 'Platform admin' }
 
 export function SettingsScreen() {
   const palette = usePalette()
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>()
   const user = useAuthStore((state) => state.user)
   const logout = useAuthStore((state) => state.logout)
   const org = useOrgStore((state) => state.org)
   const presence = useDMsStore((state) => (user ? state.statuses[user.id] : undefined))
+  const ownStatus = useStatusStore((state) => state.own)
 
   if (!user) return null
 
@@ -49,12 +56,17 @@ export function SettingsScreen() {
           {row('Role', roleLabels[user.role ?? 'member'] ?? 'Member')}
           {row(
             'Status',
-            presence ? presenceLabels[presence.status] + (presence.message ? ' \u00B7 ' + presence.message : '') : 'Connecting...',
+            ownStatus ? (ownStatus.status === 'appear_offline' ? 'Appear offline' : presenceLabels[ownStatus.status]) +
+              (ownStatus.message ? ' \u00B7 ' + ownStatus.message : '') : 'Connecting...',
           )}
         </View>
-        <Text style={[styles.note, { color: palette.textSecondary }]}>
-          Profile photo, password and status editing are coming to the mobile app soon. You can change them in the web app now.
-        </Text>
+        <View style={styles.actions}>
+          <ActionButton label="Profile and account" onPress={() => navigation.navigate('Account')} />
+          {user.role === 'owner' && <ActionButton label="Organization settings" onPress={() => navigation.navigate('OrganizationSettings')} />}
+          {(user.role === 'owner' || user.role === 'admin') && <ActionButton label="Manage workspace members" onPress={() => navigation.navigate('WorkspaceMembers')} />}
+          <ActionButton label="Status and status message" onPress={() => navigation.navigate('Status')} />
+          <ActionButton label="Notification preferences" onPress={() => navigation.navigate('NotificationPreferences')} />
+        </View>
         <Pressable
           accessibilityRole="button"
           onPress={confirmLogout}
@@ -86,7 +98,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   value: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
-  note: { fontSize: 13, marginTop: 12, marginHorizontal: 4 },
+  actions: { gap: 8, marginTop: 12 },
   logout: { marginTop: 28, height: 50, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   server: { textAlign: 'center', fontSize: 12, marginTop: 16 },
 })

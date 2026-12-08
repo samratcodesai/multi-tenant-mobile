@@ -117,3 +117,9 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// Push notifications are optional: they turn on once android/app/google-services.json
+// from the Firebase console is present (see README). Without it the app builds and runs without push.
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
+}

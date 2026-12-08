@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { useRoute } from '@react-navigation/native'
 import type { RouteProp } from '@react-navigation/native'
 import type { NativeStackScreenProps } from '@react-navigation/native-stack'
 import { Avatar } from '../components/Avatar'
 import { Composer } from '../components/Composer'
+import { conversationHeaderRight } from '../components/ConversationMuteButton'
 import { ConversationShell } from '../components/ConversationShell'
 import { MessageList } from '../components/MessageList'
 import type { ChatRow } from '../components/MessageList'
@@ -54,7 +55,7 @@ export function DMHeaderTitle() {
   )
 }
 
-export function DirectMessageScreen({ route }: NativeStackScreenProps<RootStackParamList, 'DirectMessage'>) {
+export function DirectMessageScreen({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'DirectMessage'>) {
   const { userId } = route.params
   const me = useAuthStore((state) => state.user)
   const partner = useDMsStore((state) => state.users.find((user) => user.id === userId))
@@ -64,6 +65,10 @@ export function DirectMessageScreen({ route }: NativeStackScreenProps<RootStackP
   const self = userId === me?.id
   const name = partner?.name ?? 'Direct message'
   const [replyTo, setReplyTo] = useState<DMMessage | null>(null)
+
+  useLayoutEffect(() => {
+    navigation.setOptions({ headerRight: conversationHeaderRight })
+  }, [navigation, userId])
 
   useEffect(() => {
     if (!page.loaded) void useDMsStore.getState().fetchLatest(userId)

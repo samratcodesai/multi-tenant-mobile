@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { z } from 'zod'
-import { failure, request } from '../lib/http'
+import { failure, HttpError, request } from '../lib/http'
 import { emptyPage } from '../lib/history'
 import type { HistoryPage } from '../lib/history'
 import { attachmentSchema, mergeRows, preferRevision, reactionsSchema } from '../lib/schemas'
@@ -42,6 +42,7 @@ type GroupResult = { ok: true; group?: GroupDetail } | { ok: false; message: str
 interface GroupsState {
   groups: Group[]
   details: Record<string, GroupDetail>
+  detailErrors: Record<string, string | undefined>
   byGroup: Record<string, GroupMessage[]>
   pages: Record<string, HistoryPage>
   error: string | null
@@ -60,6 +61,8 @@ interface GroupsState {
 }
 
 let generation = 0
+let rosterRequest = 0
+const memberships = new Map<string, number>()
 const readPositions = new Map<string, bigint>()
 
 export const useGroupsStore = create<GroupsState>((set, get) => {
@@ -69,15 +72,27 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
     return value
   }
 
+  function clearMembership(id: string) {
+    ++rosterRequest
+    memberships.set(id, (memberships.get(id) ?? 0) + 1)
+    readPositions.delete(id)
+    set((state) => {
+      const details = { ...state.details }, detailErrors = { ...state.detailErrors }, byGroup = { ...state.byGroup }, pages = { ...state.pages }
+      delete details[id]; delete detailErrors[id]; delete byGroup[id]; delete pages[id]
+      return { details, detailErrors, byGroup, pages, groups: state.groups.filter((group) => group.id !== id) }
+    })
+  }
+
   async function loadPage(id: string, before?: string) {
     const auth = useAuthStore.getState().token
     const page = get().pages[id] ?? emptyPage
     if (!auth || page.loading || (before && page.nextCursor !== before)) return
     const current = generation
+    const membership = memberships.get(id)
     set((state) => ({ pages: { ...state.pages, [id]: { ...page, loading: true, error: null } } }))
     try {
       const data = pageSchema.parse(await request('/groups/' + id + '/messages' + (before ? '?before=' + before : ''), auth))
-      if (current !== generation) return
+      if (current !== generation || membership !== memberships.get(id)) return
       set((state) => ({
         byGroup: { ...state.byGroup, [id]: mergeRows(state.byGroup[id] ?? [], data.items) },
         pages: {
@@ -91,19 +106,25 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
         },
       }))
     } catch (error) {
-      if (current === generation)
+      if (current !== generation || membership !== memberships.get(id)) return
+      if (error instanceof HttpError && (error.status === 403 || error.status === 404)) {
+        clearMembership(id)
+        set({ error: failure(error) })
+      } else {
         set((state) => ({
           pages: {
             ...state.pages,
             [id]: { ...page, loading: false, error: failure(error, 'Messages could not be loaded. Please retry.') },
           },
         }))
+      }
     }
   }
 
   return {
     groups: [],
     details: {},
+    detailErrors: {},
     byGroup: {},
     pages: {},
     error: null,
@@ -112,29 +133,48 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
       const auth = useAuthStore.getState().token
       if (!auth) return
       const current = generation
+      const version = ++rosterRequest
       try {
         const groups = z.array(summarySchema).parse(await request('/groups', auth))
-        if (current === generation) set({ groups, error: null })
+        if (current !== generation || version !== rosterRequest) return
+        const joined = new Map(groups.map((group) => [group.id, group.sinceSequence]))
+        for (const previous of get().groups) {
+          if (joined.get(previous.id) !== previous.sinceSequence) clearMembership(previous.id)
+        }
+        set({ groups, error: null })
       } catch (error) {
-        if (current === generation) set({ error: failure(error, 'Groups could not be loaded.') })
+        if (current === generation && version === rosterRequest) set({ error: failure(error, 'Groups could not be loaded.') })
       }
     },
 
     detail: async (id) => {
       const current = generation
+      const membership = memberships.get(id)
       try {
         const group = detailSchema.parse(await request('/groups/' + id, token()))
-        if (current === generation) set((state) => ({ details: { ...state.details, [id]: group } }))
+        if (current === generation && membership === memberships.get(id)) {
+          set((state) => ({
+            detailErrors: { ...state.detailErrors, [id]: undefined },
+            details: { ...state.details, [id]: (state.details[id]?.revision ?? 0) > group.revision ? state.details[id] : group },
+          }))
+        }
       } catch (error) {
-        if (current === generation) set({ error: failure(error) })
+        if (current === generation && membership === memberships.get(id)) {
+          if (error instanceof HttpError && (error.status === 403 || error.status === 404)) clearMembership(id)
+          else set((state) => ({ detailErrors: { ...state.detailErrors, [id]: failure(error, 'Group details could not be loaded.') } }))
+        }
       }
     },
 
     createGroup: async (name, memberIds) => {
+      const current = generation
       try {
         const group = detailSchema.parse(await request('/groups', token(), { method: 'POST', body: { name: name.trim(), memberIds } }))
-        set((state) => ({ details: { ...state.details, [group.id]: group } }))
+        if (current !== generation) return { ok: false, message: 'Your session changed.' }
+        set((state) => ({ details: { ...state.details, [group.id]: group },
+          groups: [{ ...group, unreadCount: 0 }, ...state.groups.filter((row) => row.id !== group.id)] }))
         await get().load()
+        if (current !== generation) return { ok: false, message: 'Your session changed.' }
         return { ok: true, group }
       } catch (error) {
         return { ok: false, message: failure(error) }
@@ -142,16 +182,22 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
     },
 
     changeMembers: async (id, memberIds, removeId) => {
+      const current = generation
+      const leaving = !!removeId && removeId === useAuthStore.getState().user?.id
       try {
-        await request(
+        const result = await request(
           '/groups/' + id + '/members' + (removeId ? '/' + removeId : ''),
           token(),
           removeId ? { method: 'DELETE' } : { method: 'POST', body: { memberIds } },
         )
-        await Promise.all([get().detail(id), get().load()])
+        if (current !== generation) return { ok: false, message: 'Your session changed.' }
+        z.object({ ok: z.literal(true) }).parse(result)
+        if (leaving) clearMembership(id)
+        await Promise.all([leaving ? undefined : get().detail(id), get().load()])
+        if (current !== generation) return { ok: false, message: 'Your session changed.' }
         return { ok: true }
       } catch (error) {
-        return { ok: false, message: failure(error) }
+        return { ok: false, message: failure(error, 'Membership change not confirmed. Reload the group before retrying.') }
       }
     },
 
@@ -171,7 +217,7 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
       if (!parsed.success) return
       const message = parsed.data
       const group = get().groups.find((item) => item.id === message.groupId)
-      if (group && BigInt(message.sequence) <= BigInt(group.sinceSequence)) return
+      if (!group || BigInt(message.sequence) <= BigInt(group.sinceSequence)) return
       set((state) => {
         const rows = state.byGroup[message.groupId]
         if (!rows) return state
@@ -250,6 +296,7 @@ export const useGroupsStore = create<GroupsState>((set, get) => {
 
 onSessionReset(() => {
   ++generation
+  memberships.clear()
   readPositions.clear()
-  useGroupsStore.setState({ groups: [], details: {}, byGroup: {}, pages: {}, error: null })
+  useGroupsStore.setState({ groups: [], details: {}, detailErrors: {}, byGroup: {}, pages: {}, error: null })
 })

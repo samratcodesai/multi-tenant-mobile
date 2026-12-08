@@ -66,6 +66,13 @@ yarn-error.log
 # testing
 /coverage
 
+# Local Firebase configuration and environment overrides
+/android/app/google-services.json
+/ios/MultiTenantMobile/GoogleService-Info.plist
+.env
+.env.*
+!.env.example
+
 # Yarn
 .yarn/*
 !.yarn/patches
